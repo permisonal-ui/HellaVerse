@@ -11,7 +11,7 @@ export default {
     .addStringOption((option) =>
       option
         .setName("notation")
-        .setDescription("The dice notation (e.g., 2d6, 1d20 + 4)")
+        .setDescription 
         .setRequired(true)
         .setMaxLength(50),
     ),
