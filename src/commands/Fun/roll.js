@@ -11,136 +11,157 @@ export default {
 [data: new SlashCommandBuilder()
     .setName("roll")
     .addStringOption((option) =>
-      option
-     from discord.ext import commands
-import json
-import random
-import time
+      option 
+      const {
+    SlashCommandBuilder,
+    EmbedBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ComponentType,
+} = require('discord.js');
+const fs = require('fs');
+const path = require('path');
 
-# --- CONFIGURATION ---
-TOKEN = "YOUR_BOT_TOKEN_HERE"
-ROLLS_PER_HOUR = 8
-CLAIM_COOLDOWN_SECONDS = 10800  # 3 hours
+// File paths
+const CHARACTERS = require('../data/characters.json');
+const USERS_PATH = path.join(__dirname, '../data/users.json');
 
-intents = discord.Intents.default()
-intents.message_content = True
-bot = commands.Bot(command_prefix="$", intents=intents)
+// Cooldown tracker (stored in memory)
+const cooldowns = new Map();
+const COOLDOWN_SECONDS = 10;
 
-# Track user cooldowns in memory (resets if bot restarts)
-user_data = {}
+// Helper: Weighted random character selection
+function getRandomCharacter(pool) {
+    const totalWeight = pool.reduce((sum, char) => sum + char.weight, 0);
+    let random = Math.random() * totalWeight;
 
-def load_chars():
-    with open("characters.json", "r", encoding="utf-8") as f:
-        return json.load(f)
+    for (const char of pool) {
+        if (random < char.weight) return char;
+        random -= char.weight;
+    }
+}
 
-def save_chars(data):
-    with open("characters.json", "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+// Helper: Save claimed character to users.json
+function saveCharacterToUser(userId, character) {
+    let usersData = {};
+    if (fs.existsSync(USERS_PATH)) {
+        usersData = JSON.parse(fs.readFileSync(USERS_PATH, 'utf8'));
+    }
 
-def get_user_stats(user_id):
-    now = time.time()
-    if user_id not in user_data:
-        user_data[user_id] = {"rolls": ROLLS_PER_HOUR, "roll_reset": now + 3600, "next_claim": 0}
-    
-    # Reset rolls every hour
-    if now >= user_data[user_id]["roll_reset"]:
-        user_data[user_id]["rolls"] = ROLLS_PER_HOUR
-        user_data[user_id]["roll_reset"] = now + 3600
-        
-    return user_data[user_id]
+    if (!usersData[userId]) {
+        usersData[userId] = [];
+    }
 
-# --- CLAIM BUTTON UI ---
-class ClaimView(discord.ui.View):
-    def __init__(self, char_index):
-        super().__init__(timeout=45)  # Button expires after 45 seconds
-        self.char_index = char_index
+    usersData[userId].push({
+        name: character.name,
+        series: character.series,
+        rarity: character.rarity,
+        claimedAt: new Date().toISOString(),
+    });
 
-    @discord.ui.button(label="Claim Soul", style=discord.ButtonStyle.danger, emoji="❤️")
-    async def claim_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        chars = load_chars()
-        char = chars[self.char_index]
-        stats = get_user_stats(interaction.user.id)
-        now = time.time()
+    fs.writeFileSync(USERS_PATH, JSON.stringify(usersData, null, 2));
+}
 
-        # Check if already claimed
-        if char["owner_id"] is not None:
-            await interaction.response.send_message("Too late! Someone already claimed them.", ephemeral=True)
-            return
+module.exports = {
+    data: new SlashCommandBuilder()
+        .setName('roll')
+        .setDescription('Roll for a random character and claim them!'),
 
-        # Check claim cooldown
-        if now < stats["next_claim"]:
-            mins = int((stats["next_claim"] - now) // 60)
-            await interaction.response.send_message(f"You can't claim yet! Wait **{mins} minutes**.", ephemeral=True)
-            return
+    async execute(interaction) {
+        const userId = interaction.user.id;
+        const now = Date.now();
 
-        # Claim the character
-        char["owner_id"] = interaction.user.id
-        save_chars(chars)
-        stats["next_claim"] = now + CLAIM_COOLDOWN_SECONDS
+        // 1. Check Cooldown
+        if (cooldowns.has(userId)) {
+            const expirationTime = cooldowns.get(userId) + COOLDOWN_SECONDS * 1000;
+            if (now < expirationTime) {
+                const timeLeft = ((expirationTime - now) / 1000).toFixed(1);
+                return interaction.reply({
+                    content: `⏳ Slow down! You can roll again in **${timeLeft}s**.`,
+                    ephemeral: true,
+                });
+            }
+        }
+        cooldowns.set(userId, now);
 
-        # Update the message embed & disable button
-        embed = interaction.message.embeds[0]
-        embed.set_footer(text=f"Claimed by {interaction.user.display_name}")
-        button.disabled = True
-        button.label = "Claimed"
-        button.style = discord.ButtonStyle.secondary
+        // 2. Roll Character & Build Embed
+        const pulled = getRandomCharacter(CHARACTERS);
 
-        await interaction.response.edit_message(embed=embed, view=self)
-        await interaction.followup.send(f"🔥 **{interaction.user.display_name}** claimed **{char['name']}**!")
+        const embed = new EmbedBuilder()
+            .setTitle(`✨ ${pulled.name} ✨`)
+            .setDescription(`**Series:** ${pulled.series}\n**Rarity:** \`${pulled.rarity}\``)
+            .setColor(pulled.color)
+            .setImage(pulled.image)
+            .setFooter({ text: `Rolled by ${interaction.user.username} • 30s to claim!` });
 
-# --- BOT COMMANDS ---
-bot.command(name="roll", aliases=["r"])
-async def roll(ctx):
-    stats = get_user_stats(ctx.author.id)
-    if stats["rolls"] <= 0:
-        mins = int((stats["roll_reset"] - time.time()) // 60)
-        await ctx.send(f"Out of rolls! Next reset in **{mins} minutes**.")
-        return
+        // 3. Build Claim Button
+        const claimButton = new ButtonBuilder()
+            .setCustomId('claim_character')
+            .setLabel('Claim')
+            .setEmoji('💖')
+            .setStyle(ButtonStyle.Success);
 
-    stats["rolls"] -= 1
-    chars = load_chars()
-    idx = random.randrange(len(chars))
-    char = chars[idx]
+        const row = new ActionRowBuilder().addComponents(claimButton);
 
-    embed = discord.Embed(
-        title=char["name"],
-        description=f"**Series:** {char['show']}\n**Value:** {char['value']} Souls",
-        color=discord.Color.dark_red()
-    )
-    embed.set_image(url=char["image"])
+        const response = await interaction.reply({
+            embeds: [embed],
+            components: [row],
+            fetchReply: true,
+        });
 
-    if char["owner_id"]:
-        owner = bot.get_user(char["owner_id"]) or f"User ({char['owner_id']})"
-        embed.set_footer(text=f"Owned by {owner}")
-        await ctx.send(embed=embed)
-    else:
-        await ctx.send(embed=embed, view=ClaimView(idx))
+        // 4. Listen for Button Clicks (30-second window)
+        const collector = response.createMessageComponentCollector({
+            componentType: ComponentType.Button,
+            time: 30_000,
+        });
 
-@bot.command(name="collection", aliases=["harem", "c"])
-async def collection(ctx):
-    chars = load_chars()
-    owned = [c for c in chars if c["owner_id"] == ctx.author.id]
-    
-    if not owned:
-        await ctx.send("You haven't claimed any characters yet!")
-        return
+        let claimed = false;
 
-    char_list = "\n".join([f"• **{c['name']}** ({c['show']}) - {c['value']} Souls" for c in owned])
-    embed = discord.Embed(title=f"{ctx.author.display_name}'s Collection", description=char_list, color=discord.Color.gold())
-    await ctx.send(embed=embed)
+        collector.on('collect', async (btnInteraction) => {
+            if (btnInteraction.customId !== 'claim_character') return;
 
-  {
-    "name": "Alastor",
-    "show": "Hazbin Hotel",
-    "value": 500,
-    "image": "https://i.imgur.com/ExXWXsJ.jpg",
-    "owner_id": null
-  },
-  {
-    "name": "Blitzø",
-    "show": "Helluva Boss",
-    "value": 450,
-    "image": "https://nocookie.net",
-    "owner_id": null
-  },
-  import discord
+            // Optional: Uncomment the block below if ONLY the person who rolled can claim it
+            /*
+            if (btnInteraction.user.id !== userId) {
+                return btnInteraction.reply({
+                    content: '❌ Only the person who rolled this character can claim it!',
+                    ephemeral: true,
+                });
+            }
+            */
+
+            claimed = true;
+            saveCharacterToUser(btnInteraction.user.id, pulled);
+
+            // Disable button & update embed
+            claimButton.setDisabled(true).setLabel(`Claimed by ${btnInteraction.user.username}`);
+            embed.setFooter({ text: `💖 Claimed by ${btnInteraction.user.username}` });
+
+            await btnInteraction.update({
+                embeds: [embed],
+                components: [new ActionRowBuilder().addComponents(claimButton)],
+            });
+
+            collector.stop();
+        });
+
+        // 5. Handle Expiration (if nobody claimed within 30s)
+        collector.on('end', async () => {
+            if (!claimed) {
+                claimButton
+                    .setDisabled(true)
+                    .setLabel('Expired')
+                    .setStyle(ButtonStyle.Secondary);
+                embed.setFooter({ text: '💨 Nobody claimed this character in time.' });
+
+                await interaction.editReply({
+                    embeds: [embed],
+                    components: [new ActionRowBuilder().addComponents(claimButton)],
+                }).catch(() => {}); // Ignores error if message was deleted
+            }
+        });
+    },
+};
+               
+
