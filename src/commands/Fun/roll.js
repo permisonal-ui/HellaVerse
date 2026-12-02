@@ -1,18 +1,4 @@
-import { SlashCommandBuilder } from 'discord.js';
-import { successEmbed } from '../../utils/embeds.js';
-import { logger } from '../../utils/logger.js';
-import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
-
-import { InteractionHelper } from '../../utils/interactionHelper.js';
-export default {
-      ),
-  category: 'Fun',
-    
-[data: new SlashCommandBuilder()
-    .setName("roll")
-    .addStringOption((option) =>
-      option 
-      const {
+const {
     SlashCommandBuilder,
     EmbedBuilder,
     ActionRowBuilder,
@@ -163,5 +149,3 @@ module.exports = {
         });
     },
 };
-               
-
