@@ -10,8 +10,10 @@ const fs = require('fs');
 const path = require('path');
 
 // File paths
-const CHARACTERS = require('../data/characters.json');
-const USERS_PATH = path.join(__dirname, '../data/users.json');
+// File paths (same folder as roll.js)
+const CHARACTERS = require('./characters.json');
+const USERS_PATH = path.join(__dirname, 'users.json');
+
 
 // Cooldown tracker (stored in memory)
 const cooldowns = new Map();
